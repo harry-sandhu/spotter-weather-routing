@@ -9,7 +9,11 @@ the way and the truck's load weight.
 - **Backend** (`backend/`): Django + Django REST Framework, one endpoint
   (`POST /api/plan-route`). Stateless -- no database models beyond what
   Django itself needs to boot, every request is computed fresh.
-  - **Geocoding**: OpenStreetMap Nominatim (free, no API key).
+  - **Geocoding**: [Photon](https://photon.komoot.io) (free, no API key,
+    OSM-data-backed). Originally used Nominatim directly, but Nominatim
+    blocks data-center egress IPs under its bulk-usage policy, which broke
+    geocoding entirely once deployed (worked locally, failed on Render) --
+    Photon serves the same OSM data without that restriction.
   - **Routing**: [OpenRouteService](https://openrouteservice.org) `driving-hgv`
     (heavy goods vehicle) profile, with `alternative_routes` requested so we
     get up to 3 real route options, truck-restriction-aware (not just the
@@ -63,35 +67,45 @@ npm run dev
 
 Open the URL Vite prints (usually http://localhost:5173).
 
+## Live deployment
+
+- Backend: https://spotter-weather-routing-backend.onrender.com (Render,
+  free tier -- the first request after idling can take ~30-60s to wake up)
+- Frontend: https://spotter-weather-routing-puce.vercel.app (Vercel)
+
 ## Verified so far
 
 - Risk classification + load overrides + route ranking: unit-tested
   directly against the thresholds table in the PDF, all pass.
-- Geocoding (Nominatim) and weather (Open-Meteo): tested live, both work
-  with no key needed.
-- Full `/api/plan-route` pipeline (geocode -> routes -> checkpoints ->
-  weather -> risk -> ranking): tested end-to-end with a stubbed routing
-  response (since that's the one piece needing a key this repo doesn't
-  ship with), confirmed correct checkpoint spacing, ETAs, and a full
-  49-point hourly forecast series per checkpoint.
-- Frontend builds clean (`npm run build`), loads in a browser, form
-  submission round-trips through the real network stack to the real
-  backend (confirmed via the browser's dev console, not just assumed).
+- Full `/api/plan-route` pipeline (geocode -> routing -> checkpoints ->
+  weather -> risk -> ranking) tested end-to-end against the real
+  OpenRouteService, Photon, and Open-Meteo APIs -- including a genuine
+  No-Travel scenario (a real forecasted rain spike over 1.00 in/hr on a
+  Cleveland -> Buffalo route) confirmed rendering correctly through risk
+  classification, route ranking, and the map/slider UI.
+- Multi-route alternatives (ORS returns up to 3 for shorter trips; its
+  alternative-routes algorithm has a ~100km limit, so longer trips
+  correctly fall back to a single route rather than erroring).
+- Error states return clear, specific JSON messages (bad location, no
+  drivable HGV route, upstream service down) instead of raw stack traces --
+  verified for each case.
+- Frontend builds clean (`npm run build`), verified in a real browser:
+  desktop layout, mobile layout (<720px, stacked instead of squeezed), map
+  auto-fits to the route's bounds, and the forecast slider correctly
+  re-colors checkpoints as you scrub hours.
+- Deployed: backend on Render, frontend on Vercel, talking to each other
+  over the real network with the actual deployed URLs.
 
-## Not yet done (needs an OpenRouteService key + your own pass)
+## Known limitations / possible follow-ups
 
-- Get a free ORS key and drop it in `backend/.env`, then run a real request
-  end-to-end to see actual routes/map/heatmap render.
-- Pick a real test route or two worth walking through in the Loom
-  (something with genuine weather variety is more interesting than a
-  clear-sky corridor -- check a mountain/winter route if you want visible
-  risk coloring).
-- Deploy both halves somewhere public for the "hosted version" link --
-  Render (backend, free tier) + Vercel or Netlify (frontend) is a quick
-  combo; set `VITE_API_BASE` on the frontend to the deployed backend URL
-  and `CORS_ALLOWED_ORIGINS`/`DJANGO_ALLOWED_HOSTS` on the backend to match.
-- Record the 5-10 min Loom walkthrough yourself (per the assessment's own
-  rules, this is real coding + your own voice -- can't be done for you).
-- Reply in the original email thread ("Full Stack Developer | Next Step |")
-  with the GitHub repo link, hosted app link, and Loom link -- not a
-  separate form, per Ena's instructions.
+- ETA per checkpoint assumes constant average speed across the whole
+  route, not ORS's richer per-step duration data -- documented tradeoff,
+  not revisited since it wasn't worth the time against the higher-weighted
+  items above.
+- Checkpoint sampling interval breakpoints (<=75mi/≤300mi/else) are this
+  project's own reading of the PDF's three spacings, not something the PDF
+  pins down explicitly -- see `checkpoints.py`'s docstring for the
+  reasoning.
+- Render's free tier spins down on idle, so the very first request after
+  a while can be slow (cold start) -- not a bug, just the free-tier
+  tradeoff.

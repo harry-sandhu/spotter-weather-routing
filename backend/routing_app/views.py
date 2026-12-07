@@ -32,8 +32,8 @@ class PlanRouteView(APIView):
 
         try:
             origin = geocode(origin_text)
-        except ValueError as exc:
-            return Response({"error": f"DEBUG {exc}"}, status=400)
+        except ValueError:
+            return Response({"error": f"Could not find a location matching '{origin_text}'"}, status=400)
         except requests.RequestException:
             return Response({"error": "Geocoding service is unavailable right now. Try again shortly."}, status=503)
 
