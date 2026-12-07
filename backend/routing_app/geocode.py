@@ -17,7 +17,10 @@ def geocode(place: str) -> tuple[float, float]:
         timeout=10,
     )
     resp.raise_for_status()
-    results = resp.json()
+    try:
+        results = resp.json()
+    except ValueError:
+        raise ValueError(f"DEBUG non-JSON status={resp.status_code} headers={dict(resp.headers)} body={resp.text[:500]!r}")
     if not results:
         raise ValueError(f"Could not geocode '{place}' DEBUG status={resp.status_code} body={resp.text[:300]!r}")
     return float(results[0]["lat"]), float(results[0]["lon"])
