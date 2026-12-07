@@ -8,3 +8,5 @@ backend/*.pyc
 frontend/node_modules/
 frontend/dist/
 frontend/.env
+
+.playwright-mcp/

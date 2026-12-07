@@ -15,6 +15,16 @@ function HeatmapLayer({ points }) {
   return null;
 }
 
+function FitBoundsToRoutes({ routes }) {
+  const map = useMap();
+  useEffect(() => {
+    const allPoints = routes.flatMap((route) => route.geometry);
+    if (allPoints.length < 2) return;
+    map.fitBounds(L.latLngBounds(allPoints), { padding: [32, 32] });
+  }, [map, routes]);
+  return null;
+}
+
 export default function MapView({ routes, selectedIndex, recommendedIndex, hourOffset, origin }) {
   // Heatmap covers the corridor of ALL candidate routes, not just the
   // selected one, so the driver can see what the alternatives looked like
@@ -39,6 +49,7 @@ export default function MapView({ routes, selectedIndex, recommendedIndex, hourO
         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
       />
       <HeatmapLayer points={heatPoints} />
+      <FitBoundsToRoutes routes={routes} />
       {routes.map((route, idx) => (
         <Polyline
           key={idx}

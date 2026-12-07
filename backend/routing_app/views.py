@@ -1,12 +1,13 @@
 from datetime import datetime
 
+import requests
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import checkpoints as ckpt
 from . import risk
 from .geocode import geocode
-from .routing_client import get_routes
+from .routing_client import RoutingError, get_routes
 
 
 class PlanRouteView(APIView):
@@ -19,32 +20,63 @@ class PlanRouteView(APIView):
         body = request.data
         origin_text = body.get("origin")
         destination_text = body.get("destination")
-        departure_time = datetime.fromisoformat(body.get("departure_time"))
         load_lb = float(body.get("load_lb", 0))
 
         if not origin_text or not destination_text:
             return Response({"error": "origin and destination are required"}, status=400)
 
-        origin = geocode(origin_text)
-        destination = geocode(destination_text)
-        raw_routes = get_routes(origin, destination)
+        try:
+            departure_time = datetime.fromisoformat(body.get("departure_time"))
+        except (TypeError, ValueError):
+            return Response({"error": "departure_time must be a valid ISO 8601 datetime"}, status=400)
+
+        try:
+            origin = geocode(origin_text)
+        except ValueError:
+            return Response({"error": f"Could not find a location matching '{origin_text}'"}, status=400)
+        except requests.RequestException:
+            return Response({"error": "Geocoding service is unavailable right now. Try again shortly."}, status=503)
+
+        try:
+            destination = geocode(destination_text)
+        except ValueError:
+            return Response({"error": f"Could not find a location matching '{destination_text}'"}, status=400)
+        except requests.RequestException:
+            return Response({"error": "Geocoding service is unavailable right now. Try again shortly."}, status=503)
+
+        try:
+            raw_routes = get_routes(origin, destination)
+        except RoutingError as exc:
+            return Response({"error": str(exc)}, status=502)
+        except RuntimeError as exc:
+            return Response({"error": str(exc)}, status=500)
+        except requests.RequestException:
+            return Response({"error": "Routing service is unavailable right now. Try again shortly."}, status=503)
+
+        if not raw_routes:
+            return Response(
+                {"error": "No drivable HGV route was found between these locations."}, status=404
+            )
 
         routes = []
-        for raw in raw_routes:
-            interval = ckpt.sample_interval_miles(raw["distance_miles"])
-            checkpoints = ckpt.build_checkpoints(
-                raw["geometry"], raw["distance_miles"], raw["duration_minutes"], departure_time, load_lb
-            )
-            summary = ckpt.summarize_route(checkpoints, interval, raw["duration_minutes"])
-            routes.append(
-                {
-                    "geometry": raw["geometry"],
-                    "distance_miles": round(raw["distance_miles"], 1),
-                    "checkpoint_interval_miles": interval,
-                    "checkpoints": checkpoints,
-                    "summary": summary,
-                }
-            )
+        try:
+            for raw in raw_routes:
+                interval = ckpt.sample_interval_miles(raw["distance_miles"])
+                checkpoints = ckpt.build_checkpoints(
+                    raw["geometry"], raw["distance_miles"], raw["duration_minutes"], departure_time, load_lb
+                )
+                summary = ckpt.summarize_route(checkpoints, interval, raw["duration_minutes"])
+                routes.append(
+                    {
+                        "geometry": raw["geometry"],
+                        "distance_miles": round(raw["distance_miles"], 1),
+                        "checkpoint_interval_miles": interval,
+                        "checkpoints": checkpoints,
+                        "summary": summary,
+                    }
+                )
+        except requests.RequestException:
+            return Response({"error": "Weather service is unavailable right now. Try again shortly."}, status=503)
 
         ranked = risk.rank_routes([r["summary"] for r in routes])
         for position, idx in enumerate(ranked):
