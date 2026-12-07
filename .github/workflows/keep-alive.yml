@@ -14,4 +14,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Ping healthz
-        run: curl -fsS --max-time 20 https://spotter-weather-routing-backend.onrender.com/api/healthz
+        run: curl -fsS --max-time 90 https://spotter-weather-routing-backend.onrender.com/api/healthz
