@@ -1,0 +1,130 @@
+* {
+  box-sizing: border-box;
+}
+
+body,
+html,
+#root {
+  margin: 0;
+  height: 100%;
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+.app-layout {
+  display: flex;
+  height: 100vh;
+}
+
+.sidebar {
+  width: 340px;
+  padding: 16px;
+  overflow-y: auto;
+  border-right: 1px solid #ddd;
+}
+
+.sidebar h1 {
+  font-size: 1.1rem;
+  margin-bottom: 16px;
+}
+
+.route-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.route-form label {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.85rem;
+  gap: 4px;
+}
+
+.route-form input {
+  padding: 6px;
+  font-size: 0.9rem;
+}
+
+.route-form button {
+  margin-top: 6px;
+  padding: 8px;
+  cursor: pointer;
+}
+
+.error {
+  color: #c62828;
+  font-size: 0.85rem;
+}
+
+.route-summary-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.route-card {
+  text-align: left;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  padding: 8px;
+  cursor: pointer;
+  background: #fafafa;
+}
+
+.route-card.selected {
+  border-color: #1565c0;
+  background: #e3f2fd;
+}
+
+.route-card-title {
+  font-weight: 600;
+  display: flex;
+  justify-content: space-between;
+}
+
+.recommended-badge {
+  font-size: 0.7rem;
+  background: #2e7d32;
+  color: white;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.route-card-stats {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.8rem;
+  color: #444;
+}
+
+.no-travel-warning {
+  color: #c62828;
+  font-size: 0.75rem;
+  margin-top: 4px;
+}
+
+.forecast-slider label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.85rem;
+}
+
+.map-pane {
+  flex: 1;
+}
+
+.map-view {
+  height: 100%;
+  width: 100%;
+}
+
+.map-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: #777;
+}
