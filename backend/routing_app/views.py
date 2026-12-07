@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import requests
@@ -65,19 +66,30 @@ class PlanRouteView(APIView):
                 status=400,
             )
 
-        try:
-            origin = geocode(origin_text, settings.OPENROUTESERVICE_API_KEY)
-        except ValueError:
-            return Response({"error": f"Could not find a location matching '{origin_text}'"}, status=400)
-        except requests.RequestException:
-            return Response({"error": "Geocoding service is unavailable right now. Try again shortly."}, status=503)
+        # Origin and destination geocoding are independent lookups -- running
+        # them concurrently instead of one after another roughly halves the
+        # time this step takes.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            origin_future = pool.submit(geocode, origin_text, settings.OPENROUTESERVICE_API_KEY)
+            destination_future = pool.submit(geocode, destination_text, settings.OPENROUTESERVICE_API_KEY)
 
-        try:
-            destination = geocode(destination_text, settings.OPENROUTESERVICE_API_KEY)
-        except ValueError:
-            return Response({"error": f"Could not find a location matching '{destination_text}'"}, status=400)
-        except requests.RequestException:
-            return Response({"error": "Geocoding service is unavailable right now. Try again shortly."}, status=503)
+            try:
+                origin = origin_future.result()
+            except ValueError:
+                return Response({"error": f"Could not find a location matching '{origin_text}'"}, status=400)
+            except requests.RequestException:
+                return Response(
+                    {"error": "Geocoding service is unavailable right now. Try again shortly."}, status=503
+                )
+
+            try:
+                destination = destination_future.result()
+            except ValueError:
+                return Response({"error": f"Could not find a location matching '{destination_text}'"}, status=400)
+            except requests.RequestException:
+                return Response(
+                    {"error": "Geocoding service is unavailable right now. Try again shortly."}, status=503
+                )
 
         try:
             raw_routes = get_routes(origin, destination)
@@ -93,13 +105,23 @@ class PlanRouteView(APIView):
                 {"error": "No drivable HGV route was found between these locations."}, status=404
             )
 
+        # Each candidate route's weather lookup is independent of the others
+        # -- fetching them concurrently instead of one route at a time is
+        # what actually matters for latency, since a trip with 3 alternative
+        # routes otherwise pays for 3 full weather round-trips back to back.
         routes = []
         try:
-            for raw in raw_routes:
-                interval = ckpt.sample_interval_miles(raw["distance_miles"])
-                checkpoints = ckpt.build_checkpoints(
-                    raw["geometry"], raw["distance_miles"], raw["duration_minutes"], departure_time, load_lb
+            with ThreadPoolExecutor(max_workers=max(1, len(raw_routes))) as pool:
+                checkpoints_per_route = list(
+                    pool.map(
+                        lambda raw: ckpt.build_checkpoints(
+                            raw["geometry"], raw["distance_miles"], raw["duration_minutes"], departure_time, load_lb
+                        ),
+                        raw_routes,
+                    )
                 )
+            for raw, checkpoints in zip(raw_routes, checkpoints_per_route):
+                interval = ckpt.sample_interval_miles(raw["distance_miles"])
                 summary = ckpt.summarize_route(checkpoints, raw["duration_minutes"])
                 routes.append(
                     {
