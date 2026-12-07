@@ -16,28 +16,7 @@ _OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 _FORECAST_DAYS = 3
 
 
-def get_hourly_series(lat: float, lon: float, start_time: datetime, hours: int = 49) -> list[dict]:
-    """
-    Returns `hours` consecutive hourly points starting at (or just before)
-    `start_time`, each: {"hour_offset", "time" (ISO UTC), "wind_mph",
-    "rain_inhr", "snow_inhr"}.
-    """
-    resp = requests.get(
-        _OPEN_METEO_URL,
-        params={
-            "latitude": lat,
-            "longitude": lon,
-            "hourly": "wind_speed_10m,rain,snowfall",
-            "wind_speed_unit": "mph",
-            "precipitation_unit": "inch",
-            "timezone": "UTC",
-            "forecast_days": _FORECAST_DAYS,
-        },
-        timeout=10,
-    )
-    resp.raise_for_status()
-    data = resp.json()["hourly"]
-
+def _build_series(data: dict, start_time: datetime, hours: int) -> list[dict]:
     times = [datetime.fromisoformat(t).replace(tzinfo=timezone.utc) for t in data["time"]]
     start_time = start_time.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
 
@@ -63,3 +42,44 @@ def get_hourly_series(lat: float, lon: float, start_time: datetime, hours: int =
             }
         )
     return series
+
+
+def get_hourly_series_batch(
+    coords: list[tuple[float, float]], start_time: datetime, hours: int = 49
+) -> list[list[dict]]:
+    """
+    Same as get_hourly_series, but for many (lat, lon) points in a single
+    request -- Open-Meteo supports comma-joined lat/lon lists natively.
+    A route's checkpoints each need their own forecast, and fetching them
+    one at a time (one request per checkpoint) multiplies API calls for no
+    reason and makes hitting Open-Meteo's free-tier rate limit far more
+    likely under any real traffic; this does it in one round trip instead.
+    Returns one series per input coordinate, in the same order.
+    """
+    if not coords:
+        return []
+
+    resp = requests.get(
+        _OPEN_METEO_URL,
+        params={
+            "latitude": ",".join(str(lat) for lat, _ in coords),
+            "longitude": ",".join(str(lon) for _, lon in coords),
+            "hourly": "wind_speed_10m,rain,snowfall",
+            "wind_speed_unit": "mph",
+            "precipitation_unit": "inch",
+            "timezone": "UTC",
+            "forecast_days": _FORECAST_DAYS,
+        },
+        timeout=20,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    # Open-Meteo returns a bare object for a single location but a list for
+    # multiple -- normalize to always work with a list.
+    per_location = data if isinstance(data, list) else [data]
+    return [_build_series(loc["hourly"], start_time, hours) for loc in per_location]
+
+
+def get_hourly_series(lat: float, lon: float, start_time: datetime, hours: int = 49) -> list[dict]:
+    """Single-point convenience wrapper around get_hourly_series_batch."""
+    return get_hourly_series_batch([(lat, lon)], start_time, hours)[0]

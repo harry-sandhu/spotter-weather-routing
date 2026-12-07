@@ -9,7 +9,7 @@ import math
 from datetime import datetime, timedelta
 
 from . import risk
-from .weather_client import get_hourly_series
+from .weather_client import get_hourly_series_batch
 
 METERS_PER_MILE = 1609.34
 
@@ -54,7 +54,7 @@ def build_checkpoints(
     mile_marks.append(total_distance_miles)  # always include the destination
 
     # Walk the polyline once, accumulating distance, to locate each mile mark.
-    checkpoints = []
+    locations = []
     seg_idx = 0
     cum = 0.0
     for mile in mile_marks:
@@ -70,7 +70,17 @@ def build_checkpoints(
             seg_idx += 1
         else:
             lat, lon = geometry[-1]
+        locations.append((mile, lat, lon))
 
+    # One batched weather request for every checkpoint on this route, rather
+    # than one request per checkpoint -- cuts API calls way down and avoids
+    # tripping Open-Meteo's free-tier rate limit on longer routes.
+    forecast_series_per_checkpoint = get_hourly_series_batch(
+        [(lat, lon) for _, lat, lon in locations], departure_time, hours=49
+    )
+
+    checkpoints = []
+    for (mile, lat, lon), forecast_series in zip(locations, forecast_series_per_checkpoint):
         # Constant-average-speed assumption: good enough for ETA purposes
         # without needing step-by-step leg durations from the routing API.
         eta = departure_time + timedelta(
@@ -79,7 +89,6 @@ def build_checkpoints(
         hour_offset_at_eta = round((eta - departure_time).total_seconds() / 3600)
         hour_offset_at_eta = max(0, min(hour_offset_at_eta, 48))
 
-        forecast_series = get_hourly_series(lat, lon, departure_time, hours=49)
         point = forecast_series[hour_offset_at_eta]
         classification = risk.classify_checkpoint(point["wind_mph"], point["rain_inhr"], point["snow_inhr"], load_lb)
 

@@ -75,8 +75,8 @@ class PlanRouteView(APIView):
                         "summary": summary,
                     }
                 )
-        except requests.RequestException as exc:
-            return Response({"error": f"DEBUG weather: {exc!r}"}, status=503)
+        except requests.RequestException:
+            return Response({"error": "Weather service is unavailable right now. Try again shortly."}, status=503)
 
         ranked = risk.rank_routes([r["summary"] for r in routes])
         for position, idx in enumerate(ranked):
