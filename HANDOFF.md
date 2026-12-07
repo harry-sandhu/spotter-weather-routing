@@ -149,3 +149,13 @@ Full repo at this folder. Key files:
 - Today's effective deadline is tight (session this was scaffolded in
   flagged it as due ~Dec 8, 2026) -- prioritize "key obtained, real routes
   render correctly, UI doesn't look broken" over any deeper refactor.
+
+## Deliverables status (as of 2026-12-08)
+
+- GitHub repo: https://github.com/harry-sandhu/spotter-weather-routing
+  (public, MIT licensed)
+- Live app: https://spotter-weather-routing-puce.vercel.app
+- Backend: https://spotter-weather-routing-backend.onrender.com
+- Walkthrough video: https://youtu.be/0lPN8KC43hg
+- Remaining step: reply to the original email thread with these links --
+  Harry's own voice/account, per the constraint above.
