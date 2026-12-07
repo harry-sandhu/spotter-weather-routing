@@ -19,5 +19,5 @@ def geocode(place: str) -> tuple[float, float]:
     resp.raise_for_status()
     results = resp.json()
     if not results:
-        raise ValueError(f"Could not geocode '{place}'")
+        raise ValueError(f"Could not geocode '{place}' DEBUG status={resp.status_code} body={resp.text[:300]!r}")
     return float(results[0]["lat"]), float(results[0]["lon"])
