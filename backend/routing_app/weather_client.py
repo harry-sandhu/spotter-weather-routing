@@ -1,8 +1,19 @@
 """
-Hourly weather forecast via Open-Meteo (open-meteo.com) -- free, no API
-key, and it already reports rain/snowfall as separate hourly rates in the
-exact units (mph, in/hr) the risk table uses, so no unit conversion needed
-beyond what the API call itself specifies.
+Hourly weather forecast, primarily via Open-Meteo (open-meteo.com) -- free,
+no API key, and it already reports rain/snowfall as separate hourly rates
+in the exact units (mph, in/hr) the risk table uses, so no unit conversion
+is needed beyond what the API call itself specifies.
+
+Falls back to MET Norway's Locationforecast API (api.met.no) when
+Open-Meteo is rate-limited. Open-Meteo's free tier is a *shared* daily
+quota per source IP, and a popular PaaS's shared egress IPs (Render,
+Heroku, etc.) can have that quota exhausted by other tenants entirely
+unrelated to this app's own traffic -- confirmed happening against the
+deployed backend. met.no is free, keyless, and not IP-blocked the same
+way, but it only reports combined precipitation (no separate rain/snow
+amounts), so the fallback infers the split from its weather-symbol code --
+an approximation Open-Meteo doesn't need. This only matters when the
+primary provider is down.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -10,10 +21,19 @@ from datetime import datetime, timedelta, timezone
 import requests
 
 _OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
+_METNO_URL = "https://api.met.no/weatherapi/locationforecast/2.0/compact"
+
+# met.no asks every caller to identify itself with a descriptive User-Agent
+# (no key needed, unlike Open-Meteo, but this is a hard requirement of
+# their usage policy -- an unidentified client gets blocked).
+_METNO_HEADERS = {"User-Agent": "spotter-weather-routing-takehome (github.com/harry-sandhu)"}
 
 # How far out we fetch, to cover the full 0-48h heatmap slider range
 # regardless of exactly when within the current day the request happens.
 _FORECAST_DAYS = 3
+
+MPS_TO_MPH = 2.23694
+MM_TO_INCH = 1 / 25.4
 
 
 def _build_series(data: dict, start_time: datetime, hours: int) -> list[dict]:
@@ -44,21 +64,7 @@ def _build_series(data: dict, start_time: datetime, hours: int) -> list[dict]:
     return series
 
 
-def get_hourly_series_batch(
-    coords: list[tuple[float, float]], start_time: datetime, hours: int = 49
-) -> list[list[dict]]:
-    """
-    Same as get_hourly_series, but for many (lat, lon) points in a single
-    request -- Open-Meteo supports comma-joined lat/lon lists natively.
-    A route's checkpoints each need their own forecast, and fetching them
-    one at a time (one request per checkpoint) multiplies API calls for no
-    reason and makes hitting Open-Meteo's free-tier rate limit far more
-    likely under any real traffic; this does it in one round trip instead.
-    Returns one series per input coordinate, in the same order.
-    """
-    if not coords:
-        return []
-
+def _get_open_meteo_batch(coords: list[tuple[float, float]], start_time: datetime, hours: int) -> list[list[dict]]:
     resp = requests.get(
         _OPEN_METEO_URL,
         params={
@@ -78,6 +84,75 @@ def get_hourly_series_batch(
     # multiple -- normalize to always work with a list.
     per_location = data if isinstance(data, list) else [data]
     return [_build_series(loc["hourly"], start_time, hours) for loc in per_location]
+
+
+def _metno_single(lat: float, lon: float, start_time: datetime, hours: int) -> list[dict]:
+    resp = requests.get(
+        _METNO_URL,
+        params={"lat": round(lat, 4), "lon": round(lon, 4)},
+        headers=_METNO_HEADERS,
+        timeout=15,
+    )
+    resp.raise_for_status()
+    timeseries = resp.json()["properties"]["timeseries"]
+
+    by_time = {}
+    for entry in timeseries:
+        t = datetime.fromisoformat(entry["time"].replace("Z", "+00:00"))
+        instant = entry["data"]["instant"]["details"]
+        next_hour = entry["data"].get("next_1_hours")
+        precip_mm = next_hour["details"].get("precipitation_amount", 0.0) if next_hour else 0.0
+        symbol = next_hour["summary"].get("symbol_code", "") if next_hour else ""
+        # met.no gives one combined precipitation amount, not separate
+        # rain/snow like Open-Meteo -- infer the split from its symbol code
+        # (e.g. "snow", "sleet", "rain") since that's all it exposes.
+        if "snow" in symbol:
+            rain_mm, snow_mm = 0.0, precip_mm
+        elif "sleet" in symbol:
+            rain_mm, snow_mm = precip_mm / 2, precip_mm / 2
+        else:
+            rain_mm, snow_mm = precip_mm, 0.0
+        by_time[t] = {
+            "wind_mph": instant["wind_speed"] * MPS_TO_MPH,
+            "rain_inhr": rain_mm * MM_TO_INCH,
+            "snow_inhr": snow_mm * MM_TO_INCH,
+        }
+
+    sorted_times = sorted(by_time)
+    start_time = start_time.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    start_idx = next((i for i, t in enumerate(sorted_times) if t >= start_time), 0)
+
+    series = []
+    for i in range(hours):
+        idx = min(start_idx + i, len(sorted_times) - 1)
+        t = sorted_times[idx]
+        series.append({"hour_offset": i, "time": t.isoformat(), **by_time[t]})
+    return series
+
+
+def get_hourly_series_batch(
+    coords: list[tuple[float, float]], start_time: datetime, hours: int = 49
+) -> list[list[dict]]:
+    """
+    Returns one 0..hours-1 forecast series per input (lat, lon) coordinate,
+    in the same order. Tries Open-Meteo first (one batched request for all
+    coordinates); falls back to met.no (one request per coordinate -- it
+    doesn't support batching) if Open-Meteo is rate-limited.
+    """
+    if not coords:
+        return []
+
+    try:
+        return _get_open_meteo_batch(coords, start_time, hours)
+    except requests.HTTPError as exc:
+        # Any failure response from Open-Meteo (rate-limited, momentarily
+        # down, etc.) falls back to met.no rather than only the 429 case --
+        # a 5xx from an overloaded free service is just as real a reason to
+        # fall back as a 429 is.
+        status = exc.response.status_code if exc.response is not None else None
+        if status is not None and status < 500 and status != 429:
+            raise
+        return [_metno_single(lat, lon, start_time, hours) for lat, lon in coords]
 
 
 def get_hourly_series(lat: float, lon: float, start_time: datetime, hours: int = 49) -> list[dict]:
