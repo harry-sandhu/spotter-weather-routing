@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 import requests
 from rest_framework.response import Response
@@ -8,6 +8,12 @@ from . import checkpoints as ckpt
 from . import risk
 from .geocode import geocode
 from .routing_client import RoutingError, get_routes
+from .weather_client import MAX_FORECAST_HORIZON_DAYS
+
+# How far in the past a departure_time may be before it's rejected outright
+# rather than silently answered with "now" conditions mislabeled as the
+# requested time's forecast.
+_PAST_GRACE = timedelta(hours=1)
 
 
 class PlanRouteView(APIView):
@@ -18,17 +24,36 @@ class PlanRouteView(APIView):
 
     def post(self, request):
         body = request.data
-        origin_text = body.get("origin")
-        destination_text = body.get("destination")
-        load_lb = float(body.get("load_lb", 0))
+        origin_text = (body.get("origin") or "").strip()
+        destination_text = (body.get("destination") or "").strip()
 
         if not origin_text or not destination_text:
             return Response({"error": "origin and destination are required"}, status=400)
 
         try:
+            load_lb = float(body.get("load_lb", 0))
+        except (TypeError, ValueError):
+            return Response({"error": "load_lb must be a number"}, status=400)
+        if load_lb < 0:
+            return Response({"error": "load_lb must not be negative"}, status=400)
+
+        try:
             departure_time = datetime.fromisoformat(body.get("departure_time"))
         except (TypeError, ValueError):
             return Response({"error": "departure_time must be a valid ISO 8601 datetime"}, status=400)
+
+        now = datetime.now(timezone.utc)
+        departure_utc = departure_time if departure_time.tzinfo else departure_time.replace(tzinfo=timezone.utc)
+        if departure_utc < now - _PAST_GRACE:
+            return Response({"error": "departure_time must not be in the past"}, status=400)
+        if departure_utc > now + timedelta(days=MAX_FORECAST_HORIZON_DAYS):
+            return Response(
+                {
+                    "error": f"departure_time is too far out -- weather forecasts are only "
+                    f"available up to {MAX_FORECAST_HORIZON_DAYS} days ahead."
+                },
+                status=400,
+            )
 
         try:
             origin = geocode(origin_text)
@@ -65,7 +90,7 @@ class PlanRouteView(APIView):
                 checkpoints = ckpt.build_checkpoints(
                     raw["geometry"], raw["distance_miles"], raw["duration_minutes"], departure_time, load_lb
                 )
-                summary = ckpt.summarize_route(checkpoints, interval, raw["duration_minutes"])
+                summary = ckpt.summarize_route(checkpoints, raw["duration_minutes"])
                 routes.append(
                     {
                         "geometry": raw["geometry"],

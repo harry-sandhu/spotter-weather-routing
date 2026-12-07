@@ -28,9 +28,15 @@ _METNO_URL = "https://api.met.no/weatherapi/locationforecast/2.0/compact"
 # their usage policy -- an unidentified client gets blocked).
 _METNO_HEADERS = {"User-Agent": "spotter-weather-routing-takehome (github.com/harry-sandhu)"}
 
-# How far out we fetch, to cover the full 0-48h heatmap slider range
-# regardless of exactly when within the current day the request happens.
-_FORECAST_DAYS = 3
+# How far out we fetch. Open-Meteo's free tier supports up to 16 days --
+# fetching the full window (not just enough for the 48h heatmap slider)
+# means a departure_time days out still gets a real forecast for its own
+# checkpoints, instead of silently falling outside the window and getting
+# clamped to "now" data mislabeled with the real future ETA. views.py
+# separately rejects departure_time beyond this horizon outright, since a
+# trip request further out than this has no real forecast to fall back to.
+_FORECAST_DAYS = 16
+MAX_FORECAST_HORIZON_DAYS = _FORECAST_DAYS
 
 MPS_TO_MPH = 2.23694
 MM_TO_INCH = 1 / 25.4
@@ -100,9 +106,23 @@ def _metno_single(lat: float, lon: float, start_time: datetime, hours: int) -> l
     for entry in timeseries:
         t = datetime.fromisoformat(entry["time"].replace("Z", "+00:00"))
         instant = entry["data"]["instant"]["details"]
+        # met.no only gives next_1_hours for roughly the first 2.5 days;
+        # beyond that it switches to 6-hourly blocks only. Falling straight
+        # to 0 precipitation past that point would silently classify a real
+        # storm as clear weather, so fall back to next_6_hours (dividing its
+        # accumulated total by 6 for an approximate hourly rate) rather than
+        # treating "no next_1_hours entry" as "no precipitation".
         next_hour = entry["data"].get("next_1_hours")
-        precip_mm = next_hour["details"].get("precipitation_amount", 0.0) if next_hour else 0.0
-        symbol = next_hour["summary"].get("symbol_code", "") if next_hour else ""
+        next_six = entry["data"].get("next_6_hours")
+        if next_hour:
+            precip_mm = next_hour["details"].get("precipitation_amount", 0.0)
+            symbol = next_hour["summary"].get("symbol_code", "")
+        elif next_six:
+            precip_mm = next_six["details"].get("precipitation_amount", 0.0) / 6
+            symbol = next_six["summary"].get("symbol_code", "")
+        else:
+            precip_mm = 0.0
+            symbol = ""
         # met.no gives one combined precipitation amount, not separate
         # rain/snow like Open-Meteo -- infer the split from its symbol code
         # (e.g. "snow", "sleet", "rain") since that's all it exposes.
@@ -145,13 +165,22 @@ def get_hourly_series_batch(
     try:
         return _get_open_meteo_batch(coords, start_time, hours)
     except requests.HTTPError as exc:
-        # Any failure response from Open-Meteo (rate-limited, momentarily
+        # Any failure *response* from Open-Meteo (rate-limited, momentarily
         # down, etc.) falls back to met.no rather than only the 429 case --
         # a 5xx from an overloaded free service is just as real a reason to
-        # fall back as a 429 is.
+        # fall back as a 429 is. A 4xx that isn't a rate limit (bad request,
+        # etc.) is a real error worth surfacing, not something met.no would
+        # fix either, so that re-raises instead of falling back.
         status = exc.response.status_code if exc.response is not None else None
         if status is not None and status < 500 and status != 429:
             raise
+        return [_metno_single(lat, lon, start_time, hours) for lat, lon in coords]
+    except requests.RequestException:
+        # Anything that never got as far as a response at all -- a timeout,
+        # DNS failure, connection refused -- is just as real a reason to
+        # fall back as an explicit error status; only catching HTTPError
+        # here would let the single most common real-world failure mode
+        # (a slow/unreachable host) skip the fallback entirely.
         return [_metno_single(lat, lon, start_time, hours) for lat, lon in coords]
 
 

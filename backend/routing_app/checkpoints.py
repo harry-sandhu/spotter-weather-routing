@@ -113,9 +113,22 @@ def build_checkpoints(
     return checkpoints
 
 
-def summarize_route(checkpoints: list[dict], interval_miles: float, duration_minutes: float) -> dict:
-    severe_miles = sum(interval_miles for c in checkpoints if c["risk"] == risk.SEVERE)
-    high_miles = sum(interval_miles for c in checkpoints if c["risk"] == risk.HIGH)
+def summarize_route(checkpoints: list[dict], duration_minutes: float) -> dict:
+    # Each checkpoint's "share" of the route is the stretch from the
+    # previous checkpoint up to itself, not a flat interval -- the last
+    # checkpoint (always the destination, appended in build_checkpoints
+    # even when it falls short of a full interval) otherwise gets
+    # over-credited with a full interval's worth of miles it doesn't
+    # actually cover, which can skew severe/high mile tallies enough to
+    # change route ranking.
+    segment_miles = []
+    prev_mile = 0.0
+    for c in checkpoints:
+        segment_miles.append(c["mile"] - prev_mile)
+        prev_mile = c["mile"]
+
+    severe_miles = sum(seg for seg, c in zip(segment_miles, checkpoints) if c["risk"] == risk.SEVERE)
+    high_miles = sum(seg for seg, c in zip(segment_miles, checkpoints) if c["risk"] == risk.HIGH)
     no_travel = any(c["risk"] == risk.NO_TRAVEL for c in checkpoints)
     avg_risk_score = sum(c["risk_score"] for c in checkpoints) / len(checkpoints) if checkpoints else 0
     return {
