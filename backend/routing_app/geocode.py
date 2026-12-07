@@ -1,30 +1,29 @@
 """
-Free, keyless geocoding via Photon (photon.komoot.io), a Pelias-based
-geocoder built on OpenStreetMap data.
+Geocoding via OpenRouteService's hosted Pelias instance (api.heigit.org),
+authenticated with the same ORS API key already used for routing.
 
-Originally used OpenStreetMap's own Nominatim, which works fine from a
-residential/local IP but actively blocks data-center egress ranges under
-its bulk-usage policy (returns HTTP 629 "Unknown Error" rather than real
-results) -- so every request from a host like Render, Heroku, or any other
-cloud provider failed geocoding outright. Confirmed live against the
-deployed backend before switching. Photon serves the same OSM data without
-that block.
+History: originally used OpenStreetMap's own Nominatim, which works fine
+from a residential/local IP but actively blocks data-center egress ranges
+under its bulk-usage policy (HTTP 629 "Unknown Error"). Switched to Photon
+(photon.komoot.io), a free keyless Pelias instance -- that worked for a
+while, but it too started refusing connections from Render's egress IPs
+(confirmed live: requests that succeeded from a local/residential IP got
+"Connection refused" from the deployed backend). Both are free anonymous
+services that can start blocking cloud ranges at any time with no notice.
+ORS's own geocoder is keyed the same way as its routing API, which is a
+paid-tier-backed service -- much less likely to silently block the exact
+cloud providers paying customers run on.
 """
 
 import requests
 
-_PHOTON_URL = "https://photon.komoot.io/api/"
-
-# Photon (like Nominatim) blocks requests carrying the default python-requests
-# User-Agent -- needs something descriptive instead.
-_HEADERS = {"User-Agent": "spotter-weather-routing-takehome/1.0"}
+_ORS_GEOCODE_URL = "https://api.heigit.org/pelias/v1/search"
 
 
-def geocode(place: str) -> tuple[float, float]:
+def geocode(place: str, api_key: str) -> tuple[float, float]:
     resp = requests.get(
-        _PHOTON_URL,
-        params={"q": place, "limit": 1},
-        headers=_HEADERS,
+        _ORS_GEOCODE_URL,
+        params={"text": place, "size": 1, "api_key": api_key},
         timeout=10,
     )
     resp.raise_for_status()

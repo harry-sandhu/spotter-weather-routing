@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 import requests
+from django.conf import settings
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -56,15 +57,14 @@ class PlanRouteView(APIView):
             )
 
         try:
-            origin = geocode(origin_text)
+            origin = geocode(origin_text, settings.OPENROUTESERVICE_API_KEY)
         except ValueError:
             return Response({"error": f"Could not find a location matching '{origin_text}'"}, status=400)
-        except requests.RequestException as exc:
-            print(f"TEMP_DEBUG geocode origin failed: {exc!r}", flush=True)
+        except requests.RequestException:
             return Response({"error": "Geocoding service is unavailable right now. Try again shortly."}, status=503)
 
         try:
-            destination = geocode(destination_text)
+            destination = geocode(destination_text, settings.OPENROUTESERVICE_API_KEY)
         except ValueError:
             return Response({"error": f"Could not find a location matching '{destination_text}'"}, status=400)
         except requests.RequestException:
