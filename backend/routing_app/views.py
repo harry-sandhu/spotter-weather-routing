@@ -2,8 +2,17 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 from django.conf import settings
+from django.http import JsonResponse
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+
+def healthz(request):
+    # Deliberately does not touch geocoding/routing/weather -- a health
+    # check that calls out to three rate-limited third-party services
+    # would make the deploy platform's own liveness probe a source of the
+    # quota exhaustion this app is already trying to protect against.
+    return JsonResponse({"status": "ok"})
 
 from . import checkpoints as ckpt
 from . import risk

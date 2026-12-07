@@ -1,18 +1,63 @@
 import L from "leaflet";
 import "leaflet.heat";
-import { useEffect, useMemo } from "react";
-import { CircleMarker, MapContainer, Polyline, Popup, TileLayer, useMap } from "react-leaflet";
+import { useEffect, useMemo, useRef } from "react";
+import { CircleMarker, MapContainer, Polyline, Popup, Tooltip, TileLayer, useMap } from "react-leaflet";
 
 import { RISK_COLORS, RISK_SCORE } from "../riskColors";
 
+// Checkpoint markers encode risk by color, which colorblind users and
+// screen readers can't read. Pairing it with a size step and a permanent
+// text tooltip (not just the click-to-open popup) gives everyone a
+// non-color way to tell the levels apart at a glance.
+const MARKER_RADIUS = { Low: 5, Moderate: 6, High: 7, Severe: 8, "No Travel": 10 };
+
 function HeatmapLayer({ points }) {
   const map = useMap();
+  // Dragging the forecast slider changes `points` on every tick. Tearing
+  // down and recreating the whole heat layer each time is the expensive
+  // part of that (it rebuilds the canvas from scratch); setLatLngs on a
+  // layer that's already on the map just redraws with the new data, which
+  // is what leaflet.heat is built for.
+  const heatRef = useRef(null);
+
   useEffect(() => {
-    if (!points.length) return undefined;
-    const heat = L.heatLayer(points, { radius: 30, blur: 22, maxZoom: 9 }).addTo(map);
-    return () => map.removeLayer(heat);
+    return () => {
+      if (heatRef.current) {
+        map.removeLayer(heatRef.current);
+        heatRef.current = null;
+      }
+    };
+  }, [map]);
+
+  useEffect(() => {
+    if (!points.length) {
+      if (heatRef.current) {
+        map.removeLayer(heatRef.current);
+        heatRef.current = null;
+      }
+      return;
+    }
+    if (heatRef.current) {
+      heatRef.current.setLatLngs(points);
+    } else {
+      heatRef.current = L.heatLayer(points, { radius: 30, blur: 22, maxZoom: 9 }).addTo(map);
+    }
   }, [map, points]);
+
   return null;
+}
+
+function RiskLegend() {
+  return (
+    <div className="risk-legend" aria-label="Risk level legend">
+      {Object.keys(RISK_COLORS).map((level) => (
+        <div className="risk-legend-item" key={level}>
+          <span className="risk-legend-swatch" style={{ backgroundColor: RISK_COLORS[level] }} />
+          {level}
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function FitBoundsToRoutes({ routes }) {
@@ -43,7 +88,9 @@ export default function MapView({ routes, selectedIndex, recommendedIndex, hourO
   const center = origin ? [origin.lat, origin.lon] : [39.8, -98.6];
 
   return (
-    <MapContainer center={center} zoom={6} className="map-view">
+    <>
+      <RiskLegend />
+      <MapContainer center={center} zoom={6} className="map-view">
       <TileLayer
         attribution='&copy; OpenStreetMap contributors'
         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -67,9 +114,12 @@ export default function MapView({ routes, selectedIndex, recommendedIndex, hourO
           <CircleMarker
             key={i}
             center={[cp.lat, cp.lon]}
-            radius={7}
+            radius={MARKER_RADIUS[hour.risk] ?? 7}
             pathOptions={{ color: RISK_COLORS[hour.risk], fillOpacity: 0.9 }}
           >
+            <Tooltip direction="top" offset={[0, -4]}>
+              {hour.risk}
+            </Tooltip>
             <Popup>
               <strong>Mile {cp.mile}</strong>
               <br />
@@ -90,6 +140,7 @@ export default function MapView({ routes, selectedIndex, recommendedIndex, hourO
           pathOptions={{ color: "#1565c0", fillOpacity: 1 }}
         />
       )}
-    </MapContainer>
+      </MapContainer>
+    </>
   );
 }

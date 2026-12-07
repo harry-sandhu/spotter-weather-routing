@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { planRoute } from "./api";
 import ForecastSlider from "./components/ForecastSlider";
@@ -12,19 +12,35 @@ export default function App() {
   const [hourOffset, setHourOffset] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const abortRef = useRef(null);
+
+  // Cancel any in-flight request on unmount, so a response that arrives
+  // after navigating away doesn't call setState on an unmounted component.
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   async function handleSubmit(formValues) {
+    // The submit button is disabled while loading, but abort any stray
+    // in-flight request anyway before starting a new one -- cheap
+    // insurance against a stale response overwriting a fresher one.
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setLoading(true);
     setError(null);
     try {
-      const result = await planRoute(formValues);
+      const result = await planRoute(formValues, controller.signal);
       setPlan(result);
       setSelectedIndex(result.recommended_route_index);
       setHourOffset(0);
     } catch (err) {
-      setError(err.message);
+      if (err.name !== "AbortError") {
+        setError(err.message);
+      }
     } finally {
-      setLoading(false);
+      if (abortRef.current === controller) {
+        setLoading(false);
+      }
     }
   }
 

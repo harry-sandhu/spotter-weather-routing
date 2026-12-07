@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: spotter-weather-routing-backend
+    runtime: python
+    plan: free
+    region: oregon
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt && python manage.py migrate --noinput
+    # gthread instead of plain sync: this app's request handling is almost
+    # entirely waiting on three external HTTP calls (geocode, routing,
+    # weather), not CPU work, so a handful of threads buys real concurrency
+    # without multiplying per-process memory the way more worker processes
+    # would on a 512MB free instance.
+    startCommand: gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 60
+    healthCheckPath: /api/healthz
+    envVars:
+      - key: DJANGO_SECRET_KEY
+        sync: false
+      - key: DJANGO_DEBUG
+        value: "false"
+      - key: DJANGO_ALLOWED_HOSTS
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: OPENROUTESERVICE_API_KEY
+        sync: false

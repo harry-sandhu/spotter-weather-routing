@@ -109,3 +109,10 @@ Open the URL Vite prints (usually http://localhost:5173).
 - Render's free tier spins down on idle, so the very first request after
   a while can be slow (cold start) -- not a bug, just the free-tier
   tradeoff.
+- Geocoding an ambiguous place name with no state/country (e.g. just
+  "Springfield") silently resolves to whichever match the geocoder ranks
+  first, not necessarily the one the user meant -- always include a
+  state/country in origin and destination, as the form's own placeholder
+  examples ("Chicago, IL") already model. A real fix would surface the
+  geocoder's other candidates for the user to pick from; not built here
+  since it wasn't worth the time against the higher-weighted items above.
