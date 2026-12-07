@@ -75,13 +75,17 @@ Open the URL Vite prints (usually http://localhost:5173).
 
 ## Verified so far
 
-- Risk classification + load overrides + route ranking: unit-tested
-  directly against the thresholds table in the PDF, all pass.
+- Risk classification + load overrides + route ranking: covered by a
+  committed test suite (`backend/routing_app/tests/test_risk.py`, run via
+  `python manage.py test routing_app`) against the exact thresholds table
+  in the PDF -- boundary values for wind/rain/snow, both load-override
+  branches, and the full rank_routes tiebreak chain. All pass.
 - Full `/api/plan-route` pipeline (geocode -> routing -> checkpoints ->
   weather -> risk -> ranking) tested end-to-end against the real
-  OpenRouteService, Photon, and Open-Meteo APIs -- including a genuine
-  No-Travel scenario (a real forecasted rain spike over 1.00 in/hr on a
-  Cleveland -> Buffalo route) confirmed rendering correctly through risk
+  OpenRouteService (routing and geocoding) and Open-Meteo/met.no APIs --
+  including a genuine adverse-weather scenario (real ~35mph sustained
+  wind along a Great Falls, MT -> Kalispell, MT route, tied to an active
+  high wind warning) confirmed rendering correctly through risk
   classification, route ranking, and the map/slider UI.
 - Multi-route alternatives (ORS returns up to 3 for shorter trips; its
   alternative-routes algorithm has a ~100km limit, so longer trips
